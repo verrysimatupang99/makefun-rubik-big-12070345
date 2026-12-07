@@ -1,4 +1,4 @@
-import { FACES } from './cubie.ts';
+import { Cubie, FACES, invertCubie, multiplyCubies } from './cubie.ts';
 
 type Vec3 = [number, number, number];
 type Mat3 = number[][];
@@ -96,6 +96,45 @@ const diagonalTwice = multiplyMatrices(diagonalTurn, diagonalTurn);
 const diagonalThrice = multiplyMatrices(diagonalTurn, diagonalTwice);
 
 export const URF_FRAMES: readonly CubeFrame[] = [buildFrame(diagonalThrice), buildFrame(diagonalTurn), buildFrame(diagonalTwice)];
+
+const yawQuarter: Mat3 = [
+  [0, 0, 1],
+  [0, 1, 0],
+  [-1, 0, 0],
+];
+const yawHalf = multiplyMatrices(yawQuarter, yawQuarter);
+const yawThree = multiplyMatrices(yawQuarter, yawHalf);
+
+export const YAW_FRAME = buildFrame(yawQuarter);
+export const YAW_FRAMES: readonly CubeFrame[] = [
+  buildFrame([
+    [1, 0, 0],
+    [0, 1, 0],
+    [0, 0, 1],
+  ]),
+  YAW_FRAME,
+  buildFrame(yawHalf),
+  buildFrame(yawThree),
+];
+
+const YAW_CUBIE = new Cubie();
+for (let i = 0; i < 4; i++) {
+  YAW_CUBIE.cp[i] = (i + 1) & 3;
+  YAW_CUBIE.cp[i + 4] = ((i + 1) & 3) + 4;
+  YAW_CUBIE.ep[i] = (i + 1) & 3;
+  YAW_CUBIE.ep[i + 4] = ((i + 1) & 3) + 4;
+  YAW_CUBIE.ep[i + 8] = ((i + 1) & 3) + 8;
+  YAW_CUBIE.eo[i + 8] = 1;
+}
+const YAW_CUBIE_INVERSE = invertCubie(YAW_CUBIE);
+const yawScratch = new Cubie();
+
+export function conjugateYaw(cube: Cubie, out: Cubie): void {
+  multiplyCubies(YAW_CUBIE_INVERSE, cube, yawScratch);
+  multiplyCubies(yawScratch, YAW_CUBIE, out);
+}
+
+export const YAW_MOVE_MAP = Uint8Array.from([0, 1, 2, 15, 16, 17, 3, 4, 5, 9, 10, 11, 6, 7, 8, 12, 13, 14]);
 
 export function reorientFacelets(facelets: string, frame: CubeFrame): string {
   const out = new Array<string>(54);

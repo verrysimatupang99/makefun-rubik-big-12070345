@@ -118,9 +118,15 @@ export function setFlip(cube: Cubie, value: number): void {
 }
 
 export function sliceOf(cube: Cubie): number {
-  const selected = new Array<boolean>(12);
-  for (let i = 0; i < 12; i++) selected[i] = cube.ep[i] >= 8;
-  return 494 - combinationIndex(selected, 4);
+  let index = 0;
+  let left = 4;
+  for (let i = 11; i >= 0; i--) {
+    if (cube.ep[i] >= 8) {
+      index += CHOOSE[i][left];
+      left--;
+    }
+  }
+  return 494 - index;
 }
 
 export function setSlice(cube: Cubie, value: number): void {
@@ -166,17 +172,37 @@ export function setSlicePerm(cube: Cubie, value: number): void {
 }
 
 export function cornerCombOf(cube: Cubie): number {
-  const selected = new Array<boolean>(8);
-  for (let i = 0; i < 8; i++) selected[i] = cube.cp[i] < 4;
-  return combinationIndex(selected, 4);
+  let index = 0;
+  let left = 4;
+  for (let i = 7; i >= 0; i--) {
+    if (cube.cp[i] < 4) {
+      index += CHOOSE[i][left];
+      left--;
+    }
+  }
+  return index;
 }
 
 export function setCornerComb(cube: Cubie, value: number): void {
+  const parity = (value / 70) | 0;
   const selected = new Array<boolean>(8);
-  writeCombination(8, 4, value, selected);
+  writeCombination(8, 4, value - parity * 70, selected);
   let up = 0;
   let down = 4;
-  for (let i = 0; i < 8; i++) cube.cp[i] = selected[i] ? up++ : down++;
+  let firstSelected = -1;
+  let secondSelected = -1;
+  for (let i = 0; i < 8; i++) {
+    cube.cp[i] = selected[i] ? up++ : down++;
+    if (selected[i]) {
+      if (firstSelected < 0) firstSelected = i;
+      else if (secondSelected < 0) secondSelected = i;
+    }
+  }
+  if (permutationParity(cube.cp, 8) !== parity) {
+    const swap = cube.cp[firstSelected];
+    cube.cp[firstSelected] = cube.cp[secondSelected];
+    cube.cp[secondSelected] = swap;
+  }
 }
 
 type CoordinateKind = 'twist' | 'flip' | 'slice' | 'cp' | 'ep' | 'sp' | 'comb';
@@ -224,7 +250,7 @@ function buildMoveTable(size: number, kind: CoordinateKind, neededMoves: readonl
   return table;
 }
 
-function buildProductPruning(sizeA: number, sizeB: number, moveA: Uint16Array, moveB: Uint16Array, moves: readonly number[], queue: Int32Array): Uint8Array {
+function buildProductPruning(sizeA: number, sizeB: number, moveA: Uint16Array, moveB: Uint16Array, moves: readonly number[], queue: Int32Array, maxDepth = 15): Uint8Array {
   const size = sizeA * sizeB;
   const table = new Uint8Array(size);
   table.fill(255);
@@ -238,16 +264,18 @@ function buildProductPruning(sizeA: number, sizeB: number, moveA: Uint16Array, m
     while (head < tail) {
       const index = queue[head++];
       const nextDistance = table[index] + 1;
-      const a = index >>> shift;
-      const b = index & mask;
-      const baseA = a * 18;
-      const baseB = b * 18;
-      for (let mi = 0; mi < moves.length; mi++) {
-        const move = moves[mi];
-        const joined = (moveA[baseA + move] << shift) | moveB[baseB + move];
-        if (table[joined] === 255) {
-          table[joined] = nextDistance;
-          queue[tail++] = joined;
+      if (nextDistance < maxDepth) {
+        const a = index >>> shift;
+        const b = index & mask;
+        const baseA = a * 18;
+        const baseB = b * 18;
+        for (let mi = 0; mi < moves.length; mi++) {
+          const move = moves[mi];
+          const joined = (moveA[baseA + move] << shift) | moveB[baseB + move];
+          if (table[joined] === 255) {
+            table[joined] = nextDistance;
+            queue[tail++] = joined;
+          }
         }
       }
     }
@@ -255,20 +283,23 @@ function buildProductPruning(sizeA: number, sizeB: number, moveA: Uint16Array, m
     while (head < tail) {
       const index = queue[head++];
       const nextDistance = table[index] + 1;
-      const a = (index / sizeB) | 0;
-      const b = index - a * sizeB;
-      const baseA = a * 18;
-      const baseB = b * 18;
-      for (let mi = 0; mi < moves.length; mi++) {
-        const move = moves[mi];
-        const joined = moveA[baseA + move] * sizeB + moveB[baseB + move];
-        if (table[joined] === 255) {
-          table[joined] = nextDistance;
-          queue[tail++] = joined;
+      if (nextDistance < maxDepth) {
+        const a = (index / sizeB) | 0;
+        const b = index - a * sizeB;
+        const baseA = a * 18;
+        const baseB = b * 18;
+        for (let mi = 0; mi < moves.length; mi++) {
+          const move = moves[mi];
+          const joined = moveA[baseA + move] * sizeB + moveB[baseB + move];
+          if (table[joined] === 255) {
+            table[joined] = nextDistance;
+            queue[tail++] = joined;
+          }
         }
       }
     }
   }
+  if (maxDepth < 15) for (let i = 0; i < size; i++) if (table[i] === 255) table[i] = maxDepth;
   return table;
 }
 
@@ -289,6 +320,16 @@ export interface SolverTables {
   epCombPrune: Uint8Array;
 }
 
+function packPruning(table: Uint8Array): Uint8Array {
+  const packed = new Uint8Array((table.length + 1) >> 1);
+  for (let i = 0; i < table.length; i++) {
+    const value = table[i];
+    if (value > 15) throw new Error('pruning value does not fit in a nibble');
+    packed[i >> 1] |= value << ((i & 1) << 2);
+  }
+  return packed;
+}
+
 let cachedTables: SolverTables | null = null;
 
 export function solverTables(): SolverTables {
@@ -303,11 +344,11 @@ export function solverTables(): SolverTables {
 
   const largestProduct = Math.max(N_TWIST * N_FLIP, N_PERM * N_COMB);
   const queue = new Int32Array(largestProduct);
-  const sliceTwistPrune = buildProductPruning(N_TWIST, N_SLICE, twistMove, sliceMove, ALL_MOVES, queue);
-  const sliceFlipPrune = buildProductPruning(N_FLIP, N_SLICE, flipMove, sliceMove, ALL_MOVES, queue);
-  const twistFlipPrune = buildProductPruning(N_TWIST, N_FLIP, twistMove, flipMove, ALL_MOVES, queue);
-  const cpMpPrune = buildProductPruning(N_PERM, N_MPERM, cpMove, spMove, PHASE2_MOVES, queue);
-  const epCombPrune = buildProductPruning(N_PERM, N_COMB, epMove, combMove, PHASE2_MOVES, queue);
+  const sliceTwistPrune = packPruning(buildProductPruning(N_TWIST, N_SLICE, twistMove, sliceMove, ALL_MOVES, queue, 8));
+  const sliceFlipPrune = packPruning(buildProductPruning(N_FLIP, N_SLICE, flipMove, sliceMove, ALL_MOVES, queue, 8));
+  const twistFlipPrune = packPruning(buildProductPruning(N_TWIST, N_FLIP, twistMove, flipMove, ALL_MOVES, queue, 8));
+  const cpMpPrune = packPruning(buildProductPruning(N_PERM, N_MPERM, cpMove, spMove, PHASE2_MOVES, queue));
+  const epCombPrune = packPruning(buildProductPruning(N_PERM, N_COMB, epMove, combMove, PHASE2_MOVES, queue));
 
   const epInverse = new Uint16Array(N_PERM);
   const cpInverseComb = new Uint8Array(N_PERM);

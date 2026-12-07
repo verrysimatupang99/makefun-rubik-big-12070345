@@ -8,6 +8,9 @@ export interface SolveReport {
   label: number;
   probes: number;
   nodes: number;
+  depth1?: number;
+  depth2?: number;
+  premoves?: number;
 }
 
 export interface OrientedInput extends SearchInput {
@@ -45,12 +48,35 @@ export function solveFacelets(
   targetLength = 0,
 ): SolveReport {
   const inputs = orientedInputs(facelets);
-  const result = searchInputs(inputs, maxDepth, probeMax, probeMin, nodeMax, targetLength);
-  if (result.moves === null) return { moves: null, label: result.label, probes: result.probes, nodes: result.nodes };
+  const perAxisNodes = Math.ceil(nodeMax / inputs.length);
+  let bestMoves: number[] | null = null;
+  let bestLabel = -1;
+  let probes = 0;
+  let nodes = 0;
+  let depth1 = -1;
+  let depth2 = -1;
+  let premoves = 0;
+  for (const input of inputs) {
+    const result = searchInputs([input], maxDepth, probeMax, probeMin, perAxisNodes, targetLength);
+    probes += result.probes;
+    nodes += result.nodes;
+    if (result.moves !== null && (bestMoves === null || result.moves.length < bestMoves.length)) {
+      bestMoves = result.moves;
+      bestLabel = result.label;
+      depth1 = result.depth1 ?? -1;
+      depth2 = result.depth2 ?? -1;
+      premoves = result.premoves ?? 0;
+    }
+    if (bestMoves !== null && bestMoves.length <= targetLength) break;
+  }
+  if (bestMoves === null) return { moves: null, label: bestLabel, probes, nodes };
   return {
-    moves: unorientSolution(result.moves, result.label, facelets),
-    label: result.label,
-    probes: result.probes,
-    nodes: result.nodes,
+    moves: unorientSolution(bestMoves, bestLabel, facelets),
+    label: bestLabel,
+    probes,
+    nodes,
+    depth1,
+    depth2,
+    premoves,
   };
 }
